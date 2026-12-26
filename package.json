@@ -1,0 +1,15 @@
+{
+  "name": "mots-fleches",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Créer, partager et remplir des grilles de mots fléchés",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node serveur/index.js",
+    "dev": "node --watch serveur/index.js",
+    "test": "node --test tests/*.test.js",
+    "exemple": "node scripts/exemple.js",
+    "grilles": "node scripts/grilles.js"
+  }
+}
