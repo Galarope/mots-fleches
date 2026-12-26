@@ -187,3 +187,6 @@ export const compterLettres = (m) => m.replace(/[^l]/g, '').length;
 
 /** Un tiers de la grille doit être rempli avant de pouvoir vérifier. */
 export const seuilVerification = (total) => Math.ceil(total / 3);
+
+/** Nombre de fois où un joueur peut faire apparaître ses erreurs dans une même grille. */
+export const MAX_BONUS = 3;

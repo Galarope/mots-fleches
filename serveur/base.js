@@ -45,8 +45,13 @@ export function ouvrirBase(dossier) {
       reponses       TEXT NOT NULL,
       modifie_le     INTEGER NOT NULL,
       terminee_le    INTEGER,
+      bonus          INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (utilisateur_id, grille_id)
     ) WITHOUT ROWID;
   `);
+  // Bases créées avant l'arrivée des bonus.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('parties') WHERE name = 'bonus'").get()) {
+    db.exec('ALTER TABLE parties ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }

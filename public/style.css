@@ -183,7 +183,12 @@ label { font-weight: 500; font-size: 14px; }
 .jauge b { position: absolute; top: -4px; width: 1px; height: 12px; background: var(--encre); }
 .resultat:empty { display: none; }
 .resultat { font-weight: 500; }
+.resultat span { display: block; }
+.resultat .justes { color: var(--vert); }
+.resultat .erreurs { color: var(--rouge); }
+.resultat .reussite { color: var(--stylo); }
 .resultat.fini { color: var(--vert); font: 24px/1.2 var(--titre); }
+.bonus { display: grid; gap: 8px; }
 .liens-panneau { display: grid; justify-items: start; gap: 10px; padding-top: 14px; border-top: 1px solid var(--trait); }
 .raccourcis { font-size: 14px; color: var(--doux); }
 .raccourcis summary { cursor: pointer; }

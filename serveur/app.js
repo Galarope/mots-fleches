@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ouvrirBase } from './base.js';
 import * as comptes from './comptes.js';
 import {
-  compterLettres, compterRemplies, controler, motif, nettoyer, nettoyerReponses, seuilVerification,
+  compterLettres, compterRemplies, controler, MAX_BONUS, motif, nettoyer, nettoyerReponses, seuilVerification,
 } from '../public/js/grille.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
@@ -45,7 +45,7 @@ export function creerApp({ dossier, derriereProxy = false }) {
 
   const SELECTION = `
     SELECT g.id, g.titre, g.w, g.h, g.motif, g.publie_le, g.modifie_le, g.auteur_id, u.pseudo AS auteur,
-           p.reponses, p.terminee_le
+           p.reponses, p.terminee_le, p.bonus
     FROM grilles g
     JOIN utilisateurs u ON u.id = g.auteur_id
     LEFT JOIN parties p ON p.grille_id = g.id AND p.utilisateur_id = :moi`;
@@ -53,7 +53,7 @@ export function creerApp({ dossier, derriereProxy = false }) {
   const partie = (l) => {
     if (l.reponses == null) return null;
     const reponses = nettoyerReponses(l.reponses, l.motif);
-    return { reponses, remplies: compterRemplies(reponses), terminee: l.terminee_le != null };
+    return { reponses, remplies: compterRemplies(reponses), terminee: l.terminee_le != null, bonus: l.bonus };
   };
 
   const resume = (l) => {
@@ -84,12 +84,27 @@ export function creerApp({ dossier, derriereProxy = false }) {
     return l;
   };
 
-  const enregistrerPartie = (moi, id, reponses, terminee = false) => {
+  // Le nombre de bonus utilisés ne redescend jamais, même en recommençant la grille.
+  const enregistrerPartie = (moi, id, reponses, { terminee = false, bonus = 0 } = {}) => {
     const t = Date.now();
     db.prepare(
-      `INSERT INTO parties VALUES (:u, :g, :r, :t, :fin)
-       ON CONFLICT DO UPDATE SET reponses = :r, modifie_le = :t, terminee_le = COALESCE(terminee_le, :fin)`,
-    ).run({ u: moi.id, g: id, r: reponses, t, fin: terminee ? t : null });
+      `INSERT INTO parties (utilisateur_id, grille_id, reponses, modifie_le, terminee_le, bonus)
+       VALUES (:u, :g, :r, :t, :fin, :bonus)
+       ON CONFLICT DO UPDATE SET reponses = :r, modifie_le = :t, terminee_le = COALESCE(terminee_le, :fin),
+         bonus = MAX(bonus, :bonus)`,
+    ).run({ u: moi.id, g: id, r: reponses, t, fin: terminee ? t : null, bonus });
+  };
+
+  const corriger = (ctx, id) => {
+    const l = grillePubliee(id);
+    const reponses = nettoyerReponses(ctx.corps.reponses, l.motif);
+    const total = compterLettres(l.motif);
+    const remplies = compterRemplies(reponses);
+    if (remplies < seuilVerification(total)) {
+      throw refus(422, 'Remplissez au moins un tiers de la grille avant de vérifier');
+    }
+    const fausses = JSON.parse(l.cases).flatMap((c, i) => (reponses[i] !== '.' && reponses[i] !== c.s ? [i] : []));
+    return { reponses, total, remplies, fausses };
   };
 
   const preparerGrille = (corps, moi) => {
@@ -206,23 +221,30 @@ export function creerApp({ dossier, derriereProxy = false }) {
       };
     }],
 
+    // Donne seulement le nombre d'erreurs : leur emplacement coûte un bonus.
     ['POST', /^\/api\/grilles\/(\w+)\/verifier$/, (ctx, id) => {
-      const l = grillePubliee(id);
-      const reponses = nettoyerReponses(ctx.corps.reponses, l.motif);
-      const total = compterLettres(l.motif);
-      const remplies = compterRemplies(reponses);
-      if (remplies < seuilVerification(total)) {
-        throw refus(422, 'Remplissez au moins un tiers de la grille avant de vérifier');
-      }
-      const fausses = JSON.parse(l.cases).flatMap((c, i) => (reponses[i] !== '.' && reponses[i] !== c.s ? [i] : []));
+      const { reponses, total, remplies, fausses } = corriger(ctx, id);
       const terminee = remplies === total && !fausses.length;
-      if (ctx.moi) enregistrerPartie(ctx.moi, id, reponses, terminee);
-      return { fausses, remplies, total, terminee };
+      if (ctx.moi) enregistrerPartie(ctx.moi, id, reponses, { terminee });
+      return { justes: remplies - fausses.length, remplies, total, terminee };
+    }],
+
+    // Sans compte, c'est le navigateur qui compte les bonus, comme il garde la progression.
+    ['POST', /^\/api\/grilles\/(\w+)\/bonus$/, (ctx, id) => {
+      const { reponses, fausses } = corriger(ctx, id);
+      if (!ctx.moi) return { fausses };
+      const deja = db.prepare('SELECT bonus FROM parties WHERE utilisateur_id = ? AND grille_id = ?').get(ctx.moi.id, id)?.bonus ?? 0;
+      if (deja >= MAX_BONUS) throw refus(403, 'Vous avez utilisé tous vos bonus sur cette grille', { bonus: deja });
+      const bonus = deja + (fausses.length ? 1 : 0); // rien à montrer : le bonus n'est pas perdu
+      enregistrerPartie(ctx.moi, id, reponses, { bonus });
+      return { fausses, bonus };
     }],
 
     ['PUT', /^\/api\/grilles\/(\w+)\/partie$/, (ctx, id) => {
       const moi = exigerCompte(ctx);
-      enregistrerPartie(moi, id, nettoyerReponses(ctx.corps.reponses, grillePubliee(id).motif));
+      // Bonus déjà utilisés sans compte, quand la partie rejoint le compte.
+      const bonus = Math.min(MAX_BONUS, Math.max(0, Math.trunc(Number(ctx.corps.bonus)) || 0));
+      enregistrerPartie(moi, id, nettoyerReponses(ctx.corps.reponses, grillePubliee(id).motif), { bonus });
       return {};
     }],
 

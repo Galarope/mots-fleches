@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { creerApp } from '../serveur/app.js';
+import { ouvrirBase } from '../serveur/base.js';
 import { grilleVide } from '../public/js/grille.js';
 import { grilleExemple } from '../scripts/donnees-exemple.js';
 
@@ -128,11 +129,13 @@ test('remplir : solution cachée, seuil d’un tiers, erreurs, fin de partie', a
   const tiers = Math.ceil(g.total / 3);
   assert.equal((await anonyme('POST', `/api/grilles/${id}/verifier`, { reponses: partiel(tiers - 1) })).statut, 422);
   const ok = await anonyme('POST', `/api/grilles/${id}/verifier`, { reponses: partiel(tiers) });
-  assert.deepEqual([ok.fausses, ok.terminee], [[], false]);
+  assert.deepEqual([ok.justes, ok.remplies, ok.terminee], [tiers, tiers, false]);
 
   const i = solution.indexOf('A');
   const faux = `${solution.slice(0, i)}Z${solution.slice(i + 1)}`;
-  assert.deepEqual((await anonyme('POST', `/api/grilles/${id}/verifier`, { reponses: faux })).fausses, [i]);
+  const avecErreur = await anonyme('POST', `/api/grilles/${id}/verifier`, { reponses: faux });
+  assert.deepEqual([avecErreur.justes, avecErreur.remplies], [g.total - 1, g.total]);
+  assert.equal(avecErreur.fausses, undefined, 'l’emplacement des erreurs demande un bonus');
   assert.equal((await anonyme('PUT', `/api/grilles/${id}/partie`, { reponses: faux })).statut, 401);
 
   const joueur = await inscrit('Joueur3');
@@ -142,6 +145,51 @@ test('remplir : solution cachée, seuil d’un tiers, erreurs, fin de partie', a
   await joueur('PUT', `/api/grilles/${id}/partie`, { reponses: '' });
   const { jouees } = await joueur('GET', '/api/moi/grilles');
   assert.equal(jouees[0].partie.terminee, true, 'recommencer ne retire pas la grille des terminées');
+});
+
+test('bonus : montre les erreurs, trois fois par grille', async () => {
+  const auteur = await inscrit('Auteur4');
+  const { id } = await auteur('POST', '/api/grilles', { grille: grilleExemple(), publier: true });
+  const i = solution.indexOf('A');
+  const faux = `${solution.slice(0, i)}Z${solution.slice(i + 1)}`;
+  const bonus = (c, reponses) => c('POST', `/api/grilles/${id}/bonus`, { reponses });
+
+  const joueur = await inscrit('Joueur4');
+  assert.equal((await bonus(joueur, '')).statut, 422);
+  const sansErreur = await bonus(joueur, solution);
+  assert.deepEqual([sansErreur.fausses, sansErreur.bonus], [[], 0], 'sans erreur, le bonus est conservé');
+  for (const n of [1, 2]) {
+    const r = await bonus(joueur, faux);
+    assert.deepEqual([r.fausses, r.bonus], [[i], n]);
+  }
+  await joueur('PUT', `/api/grilles/${id}/partie`, { reponses: '', bonus: 0 });
+  assert.equal((await joueur('GET', `/api/grilles/${id}`)).partie.bonus, 2, 'recommencer ne rend pas les bonus');
+  assert.equal((await bonus(joueur, faux)).bonus, 3);
+  const refuse = await bonus(joueur, faux);
+  assert.deepEqual([refuse.statut, refuse.bonus, refuse.fausses], [403, 3, undefined]);
+  assert.equal((await joueur('POST', `/api/grilles/${id}/verifier`, { reponses: faux })).statut, 200);
+
+  assert.deepEqual((await bonus(client(), faux)).fausses, [i]);
+  const venu = await inscrit('Venu4');
+  await venu('PUT', `/api/grilles/${id}/partie`, { reponses: faux, bonus: 99 });
+  assert.equal((await bonus(venu, faux)).statut, 403, 'les bonus utilisés sans compte suivent le joueur');
+});
+
+test('une base d’avant les bonus est mise à jour', () => {
+  const ancien = mkdtempSync(join(tmpdir(), 'mots-fleches-'));
+  try {
+    let db = ouvrirBase(ancien);
+    db.exec(`ALTER TABLE parties DROP COLUMN bonus;
+      INSERT INTO utilisateurs VALUES (1, 'a', 'a', 'x', 0);
+      INSERT INTO grilles VALUES ('g', 1, 't', 1, 1, '[]', 'l', '', 0, 0);
+      INSERT INTO parties VALUES (1, 'g', 'A', 0, NULL);`);
+    db.close();
+    db = ouvrirBase(ancien);
+    assert.deepEqual({ ...db.prepare('SELECT reponses, bonus FROM parties').get() }, { reponses: 'A', bonus: 0 });
+    db.close();
+  } finally {
+    rmSync(ancien, { recursive: true, force: true });
+  }
 });
 
 test('requêtes hostiles', async () => {

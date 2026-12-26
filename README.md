@@ -32,3 +32,5 @@ L'hébergeur doit offrir un disque persistant, puisque la base est un fichier.
 - `serveur/app.js` : API et fichiers statiques ; `base.js` : tables ; `comptes.js` : mots de passe et sessions
 
 La solution n'est jamais envoyée au navigateur : c'est le serveur qui vérifie, et qui impose le tiers de grille rempli.
+
+« Vérifier » ne donne que le nombre de lettres bien et mal placées. Leur emplacement s'affiche avec un bonus, pendant 10 secondes et 3 fois par grille. Le serveur compte les bonus des joueurs connectés ; sans compte, c'est le navigateur.
