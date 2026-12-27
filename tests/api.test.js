@@ -12,12 +12,15 @@ import { grilleVide } from '../public/js/grille.js';
 import { grilleExemple } from '../scripts/donnees-exemple.js';
 
 const dossier = mkdtempSync(join(tmpdir(), 'mots-fleches-'));
-const serveur = creerApp({ dossier });
-let base;
-before(() => new Promise((ok) => serveur.listen(0, () => { base = `http://localhost:${serveur.address().port}`; ok(); })));
+// URL_TEST vise un serveur déjà lancé (le Worker local, sur une base vide) au lieu du serveur Node.
+const externe = process.env.URL_TEST;
+const nodeSeul = { skip: externe && 'propre au serveur Node' };
+const serveur = externe ? null : creerApp({ dossier });
+let base = externe;
+before(() => serveur && new Promise((ok) => serveur.listen(0, () => { base = `http://localhost:${serveur.address().port}`; ok(); })));
 after(async () => {
-  serveur.closeAllConnections();
-  await new Promise((ok) => serveur.close(ok));
+  serveur?.closeAllConnections();
+  await new Promise((ok) => (serveur ? serveur.close(ok) : ok()));
   rmSync(dossier, { recursive: true, force: true });
 });
 
@@ -77,7 +80,7 @@ test('changer de mot de passe déconnecte les autres appareils', async () => {
   assert.equal((await ailleurs('POST', '/api/connexion', { pseudo: 'change', mdp: 'nouveau-mdp' })).statut, 200);
 });
 
-test('un ancien hachage reste valable et se renforce à la connexion', async () => {
+test('un ancien hachage reste valable et se renforce à la connexion', nodeSeul, async () => {
   await inscrit('Ancien');
   const db = new DatabaseSync(join(dossier, 'mots-fleches.db'));
   const sel = randomBytes(16);
@@ -175,7 +178,7 @@ test('bonus : montre les erreurs, trois fois par grille', async () => {
   assert.equal((await bonus(venu, faux)).statut, 403, 'les bonus utilisés sans compte suivent le joueur');
 });
 
-test('une base d’avant les bonus est mise à jour', () => {
+test('une base d’avant les bonus est mise à jour', nodeSeul, () => {
   const ancien = mkdtempSync(join(tmpdir(), 'mots-fleches-'));
   try {
     let db = ouvrirBase(ancien);
@@ -197,6 +200,7 @@ test('requêtes hostiles', async () => {
   assert.equal((await c('POST', '/api/deconnexion', {}, { 'sec-fetch-site': 'cross-site' })).statut, 403);
   assert.equal((await c('POST', '/api/connexion', undefined, { 'Content-Type': 'text/plain' })).statut, 415);
   assert.equal((await c('GET', '/api/inconnu')).statut, 404);
+  if (externe) return; // Cloudflare sert les fichiers lui-même
   for (const path of ['/../serveur/app.js', '/%2e%2e/package.json', '/..%5cserveur%5capp.js', '/%00.js']) {
     const statut = await new Promise((ok) => {
       request(base, { path }, (r) => { r.resume(); ok(r.statusCode); }).end();

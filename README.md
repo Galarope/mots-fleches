@@ -4,7 +4,7 @@ Site pour créer, partager et remplir des grilles de mots fléchés.
 
 ## Lancer
 
-Il faut Node.js 24 ou plus récent. Aucune dépendance à installer.
+Il faut Node.js 24 ou plus récent. Aucune dépendance à installer pour le serveur Node (Wrangler ne sert que pour Cloudflare).
 
 ```
 npm start          # http://localhost:3000
@@ -24,12 +24,34 @@ npm run grilles    # liste les grilles ; « npm run grilles supprimer <id> » ou
 
 L'hébergeur doit offrir un disque persistant, puisque la base est un fichier.
 
+## Cloudflare Workers
+
+Les fichiers de `public/` sont servis par Cloudflare, et l’API tourne dans un Durable Object qui contient la base SQLite (réglages dans `wrangler.jsonc`).
+
+```
+npm install
+npm run dev:worker              # essai en local : http://localhost:8787
+npx wrangler login              # la première fois
+npm run deploy                  # mise en ligne
+```
+
+La base en ligne est distincte de la base locale : `npm run grilles` et `npm run exemple` n’agissent pas sur elle. Pour modérer, ouvrir dans le tableau de bord Cloudflare le Durable Object `Base` (instance nommée `principale`) avec Data Studio :
+
+```sql
+SELECT id, titre, publie_le FROM grilles;
+UPDATE grilles SET publie_le = NULL WHERE id = '…';   -- retirer une grille
+DELETE FROM grilles WHERE id = '…';                   -- la supprimer
+```
+
+Pour tester l’API sur le Worker local, lancé sur une base vide : `URL_TEST=http://localhost:8787 node --test tests/api.test.js` (syntaxe bash).
+
 ## Organisation
 
 - `public/js/grille.js` : modèle de grille et règles, partagé entre le navigateur et le serveur
 - `public/js/plateau.js` : affichage de la grille et saisie, commun au jeu et à l'éditeur
 - `public/js/vues/` : une page par fichier
-- `serveur/app.js` : API et fichiers statiques ; `base.js` : tables ; `comptes.js` : mots de passe et sessions
+- `serveur/api.js` : l’API, commune à Node et à Cloudflare ; `schema.js` : tables ; `comptes.js` : mots de passe et sessions
+- `serveur/app.js` et `base.js` : serveur Node ; `worker/index.js` : version Cloudflare
 
 La solution n'est jamais envoyée au navigateur : c'est le serveur qui vérifie, et qui impose le tiers de grille rempli.
 
