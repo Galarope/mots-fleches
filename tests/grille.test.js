@@ -44,6 +44,12 @@ test('nettoyer refuse les données malformées', () => {
   assert.deepEqual(G.nettoyer(g).cases[0], { k: 'l', s: 'E' });
 });
 
+test('nettoyer accepte jusqu’à 30 × 30 cases', () => {
+  for (const [w, h] of [[27, 17], [30, 30]]) assert.equal(G.nettoyer(G.grilleVide(w, h)).cases.length, w * h);
+  assert.throws(() => G.nettoyer(G.grilleVide(31, 17)));
+  assert.throws(() => G.nettoyer(G.grilleVide(17, 31)));
+});
+
 test('le seuil est d’un tiers, arrondi au-dessus', () => {
   assert.equal(G.seuilVerification(90), 30);
   assert.equal(G.seuilVerification(91), 31);

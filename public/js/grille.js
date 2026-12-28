@@ -7,7 +7,7 @@
 //        | { k: 'x' }                              case noire
 
 export const MIN = 4;
-export const MAX = 20;
+export const MAX = 30;
 export const MAX_TEXTE = 90;
 export const MAX_TITRE = 60;
 
