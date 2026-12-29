@@ -283,7 +283,7 @@ export async function creer(app, id) {
   majSelection();
   if (aEnvoyer) enregistrer();
 
-  const el = h('section.atelier', {},
+  const el = h('section.atelier.jouer', {},
     h('div.principal-col', {},
       h('div.titre-grille', {},
         h('h1', {}, g.titre),
@@ -302,7 +302,8 @@ export async function creer(app, id) {
         h('dl', {},
           h('dt', {}, 'Espace'), h('dd', {}, 'changer de sens'),
           h('dt', {}, 'Tab'), h('dd', {}, 'mot suivant'),
-          h('dt', {}, 'Flèches'), h('dd', {}, 'se déplacer')))));
+          h('dt', {}, 'Flèches'), h('dd', {}, 'se déplacer'),
+          h('dt', {}, 'Clic droit maintenu'), h('dd', {}, 'faire glisser la grille')))));
 
   return {
     titre: g.titre,

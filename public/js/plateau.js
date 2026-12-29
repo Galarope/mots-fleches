@@ -2,8 +2,23 @@ import { FLECHES, normaliser, voisin } from './grille.js';
 import { fleche, h } from './dom.js';
 
 const TAILLE_MIN = 46;
+const TAILLE_MIN_LARGE = 30;
+const LARGEUR_MOBILE = 900; // comme dans style.css
+const LARGEUR_PAGE = 1140;
+const MARGES = 40;
+const PLACE_MENU = 408; // marges, menu de droite et espace qui le sépare de la grille
 const TAILLE_MAX = 73; // dix colonnes occupent alors toute la largeur
+// Densité de pixels à l’ouverture du site : elle change quand on zoome dans le navigateur.
+const DENSITE_DEPART = globalThis.devicePixelRatio || 1;
 const TEMOIN = '\u200b'; // garde le champ non vide pour détecter « effacer » sur mobile
+// Bords d’une définition, dans l’ordre où les textes s’empilent : la flèche sort du plus proche.
+const BORDS = ['en-haut', 'a-droite', 'a-gauche', 'en-bas'];
+const bord = ({ a }) => {
+  const { dx, dy } = FLECHES[a];
+  if (dx) return dx > 0 ? 'a-droite' : 'a-gauche';
+  return dy > 0 ? 'en-bas' : 'en-haut';
+};
+const surCote = (b) => b === 'a-droite' || b === 'a-gauche';
 
 /**
  * Affiche une grille et reçoit la saisie. La même classe sert à remplir et à créer.
@@ -29,6 +44,7 @@ export class Plateau {
       actions.clic(Number(c.dataset.i), Number(e.target.closest('[data-n]')?.dataset.n ?? -1));
       this.focus();
     });
+    this.#glisser();
     this.champ.addEventListener('keydown', (e) => {
       if (!e.isComposing && actions.touche(e)) e.preventDefault();
     });
@@ -41,6 +57,34 @@ export class Plateau {
     addEventListener('resize', this.redimensionner);
     this.observateur = new ResizeObserver(this.redimensionner);
     this.observateur.observe(this.el);
+  }
+
+  /** Clic droit maintenu : on attrape la grille pour la déplacer. */
+  #glisser() {
+    let depart = null;
+    const lacher = () => {
+      depart = null;
+      this.el.classList.remove('glisse');
+    };
+    this.el.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 2 || e.pointerType !== 'mouse') return;
+      depart = { x: e.clientX, y: e.clientY };
+      this.el.setPointerCapture(e.pointerId);
+      this.el.classList.add('glisse');
+    });
+    this.el.addEventListener('pointermove', (e) => {
+      if (!depart) return;
+      const dx = depart.x - e.clientX;
+      const dy = depart.y - e.clientY;
+      depart = { x: e.clientX, y: e.clientY };
+      // En largeur c'est la grille qui défile, et la page pour ce qui reste ; en hauteur, la page.
+      const avant = this.el.scrollLeft;
+      this.el.scrollLeft += dx;
+      scrollBy(dx - (this.el.scrollLeft - avant), dy);
+    });
+    this.el.addEventListener('pointerup', lacher);
+    this.el.addEventListener('lostpointercapture', lacher);
   }
 
   #saisie(e) {
@@ -78,25 +122,37 @@ export class Plateau {
     const etats = [...el.classList].filter((x) => x.startsWith('est-'));
     if (c.k === 'l') {
       el.className = 'case lettre';
+      // Trait entre deux parties d'un mot (« cerf-volant »).
+      for (const [cle, dx, dy] of [['td', 1, 0], ['tb', 0, 1]]) {
+        if (c[cle] && this.g.cases[voisin(this.g, i, dx, dy)]?.k === 'l') el.classList.add(`trait-${cle}`);
+      }
       el.replaceChildren(h('span', {}, this.lettreDe(i)));
     } else if (c.k === 'x') {
       el.className = 'case noire';
       el.replaceChildren();
     } else {
-      el.className = 'case def';
+      el.className = c.d.length ? 'case def' : 'case def vierge';
       // Comme dans une grille imprimée : la définition du haut sort à droite, celle du bas descend.
-      const sortDroite = (d) => FLECHES[d.a].dx === 1;
-      const defs = [...c.d].sort((a, b) => sortDroite(b) - sortDroite(a));
-      const enBas = defs.filter((d) => !sortDroite(d)).length;
-      let nBas = 0;
+      const defs = [...c.d].sort((a, b) => BORDS.indexOf(bord(a)) - BORDS.indexOf(bord(b)));
+      const rangs = {};
+      // Deux flèches sur le même bord : rien ne dirait laquelle est à qui. Chaque paire texte-flèche a sa couleur.
+      const couleur = (d) => {
+        const voisines = defs.filter((x) => bord(x) === bord(d));
+        return !surCote(bord(d)) && voisines.length > 1 ? `paire-${voisines.indexOf(d) + 1}` : null;
+      };
       el.replaceChildren(
-        h('div.textes', {}, defs.map((d) => h('div', { 'data-n': c.d.indexOf(d) }, h('span', {}, d.t)))),
+        h('div.textes', {}, defs.map((d) =>
+          h('div', { 'data-n': c.d.indexOf(d), class: couleur(d) }, h('span', {}, d.t)))),
         ...defs.flatMap((d, n) => {
           const f = FLECHES[d.a];
           if (voisin(this.g, i, f.dx, f.dy) < 0) return [];
-          const dessin = fleche(d.a, sortDroite(d) ? 'a-droite' : 'en-bas');
-          const pos = sortDroite(d) ? (n + 0.5) / defs.length : (nBas++ + 0.5) / enBas;
+          const b = bord(d);
+          const dessin = fleche(d.a, b);
+          // En haut et en bas, les flèches se partagent la largeur ; sur les côtés, chacune suit son texte.
+          const rang = (rangs[b] = (rangs[b] ?? -1) + 1);
+          const pos = surCote(b) ? (n + 0.5) / defs.length : (rang + 0.5) / defs.filter((x) => bord(x) === b).length;
           dessin.dataset.def = c.d.indexOf(d);
+          if (couleur(d)) dessin.classList.add(couleur(d));
           dessin.style.setProperty('--pos', `${pos * 100}%`);
           return [dessin];
         }),
@@ -129,7 +185,19 @@ export class Plateau {
 
   #dimensionner(force = false) {
     if (!this.g || !this.el.clientWidth) return;
-    const voulue = Math.max(TAILLE_MIN, Math.min(TAILLE_MAX, (this.el.clientWidth - 2) / this.g.w));
+    // Tout est mesuré comme si on n'avait pas zoomé : sinon la grille se réajuste à la fenêtre et annule le zoom.
+    const zoom = devicePixelRatio / DENSITE_DEPART;
+    const page = document.documentElement.clientWidth * zoom;
+    const ordinateur = page > LARGEUR_MOBILE;
+    const aCote = Math.min(page, LARGEUR_PAGE) - PLACE_MENU;
+    // Si la grille ne tient pas à côté du menu, le menu passe au-dessus et la grille prend la largeur de la page.
+    const grande = ordinateur && this.g.w * TAILLE_MIN > aCote;
+    this.el.closest('.atelier')?.classList.toggle('grande', grande);
+    let dispo = this.el.clientWidth * zoom;
+    if (ordinateur) dispo = grande ? page - MARGES : aCote;
+    // Sur un écran large, les cases rétrécissent davantage pour éviter de faire défiler la grille.
+    const min = ordinateur ? TAILLE_MIN_LARGE : TAILLE_MIN;
+    const voulue = Math.max(min, Math.min(TAILLE_MAX, (dispo - 2) / this.g.w));
     // Un nombre entier de pixels d'écran, même avec un zoom : toutes les cases sont identiques et carrées.
     const s = Math.floor(voulue * devicePixelRatio) / devicePixelRatio;
     if (s === this.taille && !force) return;
@@ -151,7 +219,7 @@ export class Plateau {
       textes.scrollHeight <= textes.clientHeight && [...textes.children].every((d) => d.scrollWidth <= d.clientWidth);
     this.#chercherTaille(textes, depart, tient);
     // La définition la plus longue prend plus de place : sa flèche suit.
-    for (const f of el.querySelectorAll('.a-droite')) {
+    for (const f of el.querySelectorAll('.a-droite, .a-gauche')) {
       const d = textes.querySelector(`[data-n="${f.dataset.def}"]`);
       f.style.setProperty('--pos', `${((d.offsetTop + d.offsetHeight / 2) / el.clientHeight) * 100}%`);
     }

@@ -14,6 +14,18 @@ npm run exemple    # publie la grille d'exemple (« npm run exemple supprimer »
 npm run grilles    # liste les grilles ; « npm run grilles supprimer <id> » ou « retirer <id> »
 ```
 
+## Anciennes grilles
+
+`npm run importer` reprend les grilles faites dans un tableur (`Grille twitch.zip` : un classeur par grille, avec les flèches en emoji). Il passe par l’API, donc fonctionne en local comme en ligne ; le site doit tourner (`npm start`) ou être déployé à jour.
+
+```
+npm run importer -- --essai                                   # contrôle les grilles sans rien envoyer
+npm run importer -- --pseudo Moi --creer                      # sur le site local, en créant le compte au besoin
+npm run importer -- --pseudo Moi --url https://mon-site       # sur le site en ligne
+```
+
+Le mot de passe est demandé au clavier. Les grilles incomplètes restent en brouillon. Relancer la commande n’ajoute que ce qui manque ; `--remplacer` écrase les grilles de même titre.
+
 ## Réglages (variables d'environnement)
 
 | Variable | Défaut | Rôle |

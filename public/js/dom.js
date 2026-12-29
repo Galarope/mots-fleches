@@ -44,9 +44,17 @@ const FLECHES = {
   d: '<path d="M2.500 0 6 7 9.500 0z"/>',
   rd: '<path d="M0 2.300h6.700V6H5.300V3.700H0z"/><path d="M3 5.500h6L6 11z"/>',
   dr: '<path d="M2.300 0v6.700H6V5.300H3.700V0z"/><path d="M5.500 3v6L11 6z"/>',
+  u: '<path d="M2.500 12 6 5 9.500 12z"/>',
+  l: '<path d="M12 2.500 5 6 12 9.500z"/>',
 };
+// Les deux dernières formes sont des miroirs.
+FLECHES.ur = `<g transform="matrix(1 0 0 -1 0 12)">${FLECHES.dr}</g>`;
+FLECHES.ld = `<g transform="matrix(-1 0 0 1 12 0)">${FLECHES.rd}</g>`;
 // Dans la grille la flèche touche le bord de sa case ; ailleurs elle est centrée.
-const CENTREE = { r: '-2.5 0 12 12', d: '0 -2.5 12 12', rd: '-1.5 -0.5 12 12', dr: '-0.5 -1.5 12 12' };
+const CENTREE = {
+  r: '-2.5 0 12 12', d: '0 -2.5 12 12', rd: '-1.5 -0.5 12 12', dr: '-0.5 -1.5 12 12',
+  u: '0 2.5 12 12', l: '2.5 0 12 12', ur: '-0.5 1.5 12 12', ld: '1.5 -0.5 12 12',
+};
 export const fleche = (a, position) =>
   svg(position ? '0 0 12 12' : CENTREE[a], FLECHES[a], `fleche ${position ?? ''}`);
 

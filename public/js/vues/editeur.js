@@ -1,19 +1,21 @@
 import { api } from '../api.js';
 import { confirmer, fleche, h, icone, message, pluriel } from '../dom.js';
 import {
-  FLECHES, MAX, MAX_TEXTE, MAX_TITRE, MIN, chemin, controler, grilleVide, lettreVide, lire, mots, normaliser, voisin,
+  FLECHES, MAX, MAX_DEFS, MAX_TEXTE, MAX_TITRE, MIN, chemin, cleTrait, controler, decouper, definitionVide, estVierge, grilleVide,
+  lettreVide, lire, lireAvecTraits, mots, normaliser, place, preferences, voisin,
 } from '../grille.js';
 import { Plateau } from '../plateau.js';
 
 export const prive = true;
 
 const DEPLACEMENTS = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
-const ORDRE = ['r', 'd', 'rd', 'dr'];
+const ORDRE = ['r', 'd', 'rd', 'dr', 'ur', 'ld', 'u', 'l']; // ordre des boutons de flèche
 
 export async function creer(app, idInitial) {
   let id = idInitial ?? null;
   let publiee = false;
   let g = grilleVide();
+  g.cases = g.cases.map(definitionVide);
   if (id) {
     const r = await api('GET', `/grilles/${id}/edition`);
     g = r.grille;
@@ -155,7 +157,7 @@ export async function creer(app, idInitial) {
       cases: Array.from({ length: w * haut }, (_, i) => {
         const cx = i % w;
         const cy = Math.floor(i / w);
-        return cx < g.w && cy < g.h ? g.cases[cy * g.w + cx] : lettreVide();
+        return cx < g.w && cy < g.h ? g.cases[cy * g.w + cx] : definitionVide();
       }),
     };
     actif = y * w + x;
@@ -210,13 +212,13 @@ export async function creer(app, idInitial) {
   }
   const avancer = (n) => {
     const j = sens === 'h' ? voisin(g, actif, n, 0) : voisin(g, actif, 0, n);
-    if (j >= 0 && g.cases[j].k === 'l') actif = j;
+    if (j >= 0 && (g.cases[j].k === 'l' || estVierge(g, j))) actif = j;
   };
 
   /** Flèches encore utilisables depuis la case `i`. */
   const flechesLibres = (i) => {
     const prises = g.cases[i].k === 'c' ? g.cases[i].d.map((d) => d.a) : [];
-    return ORDRE.filter((a) => !prises.includes(a) && chemin(g, i, a).length);
+    return preferences(g, i).filter((a) => !prises.includes(a) && place(g, i, a).length > 1);
   };
   function mettreType(i, k) {
     if (g.cases[i].k === k) return;
@@ -225,10 +227,7 @@ export async function creer(app, idInitial) {
     choisir(i);
   }
   function convertir(i, k) {
-    if (k === 'c') {
-      g.cases[i] = { k: 'c', d: [] };
-      g.cases[i].d.push({ t: '', a: flechesLibres(i)[0] ?? (voisin(g, i, 1, 0) >= 0 ? 'r' : 'd') });
-    } else g.cases[i] = k === 'x' ? { k: 'x' } : lettreVide();
+    g.cases[i] = k === 'c' ? definitionVide() : k === 'x' ? { k: 'x' } : lettreVide();
   }
 
   const plateau = new Plateau({
@@ -236,17 +235,20 @@ export async function creer(app, idInitial) {
       choisir(i, i === actif && plateau.el.classList.contains('active') ? (sens === 'h' ? 'v' : 'h') : sens);
     },
     lettre(s) {
-      if (g.cases[actif].k !== 'l') {
-        return message('Cette case n’accueille pas de lettre. Suppr la transforme en case lettre.');
+      if (g.cases[actif].k !== 'l' && !estVierge(g, actif)) {
+        return message('Cette case n’accueille pas de lettre. Choisissez « Lettre » pour la remplacer.');
       }
-      modifier(() => { g.cases[actif].s = s; }, 'frappe');
+      modifier(() => {
+        if (g.cases[actif].k !== 'l') g.cases[actif] = lettreVide();
+        g.cases[actif].s = s;
+      }, 'frappe');
       plateau.majCase(actif);
       avancer(1);
       majSelection();
       majFiche();
     },
     effacer() {
-      if (g.cases[actif].k !== 'l') return;
+      if (g.cases[actif].k !== 'l' && !estVierge(g, actif)) return;
       if (!g.cases[actif].s) avancer(-1);
       if (g.cases[actif].s) {
         modifier(() => { g.cases[actif].s = ''; }, 'frappe');
@@ -275,11 +277,16 @@ export async function creer(app, idInitial) {
         if (g.cases[actif].k !== 'c') mettreType(actif, 'c');
         fiche.querySelector('textarea')?.focus();
       } else if (e.key === 'Delete') {
-        if (g.cases[actif].k !== 'l') mettreType(actif, 'l');
-        else if (g.cases[actif].s) {
-          modifier(() => { g.cases[actif].s = ''; });
+        // Efface la lettre, sinon remet la case à son état de départ ; sur une case vierge, en fait une case lettre.
+        const c = g.cases[actif];
+        if (c.k === 'c' && !c.d.length) mettreType(actif, 'l');
+        else {
+          modifier(() => {
+            if (c.k === 'l' && c.s) c.s = '';
+            else g.cases[actif] = definitionVide();
+          });
           plateau.majCase(actif);
-          majFiche();
+          choisir(actif);
         }
       } else {
         if (e.key === 'Escape') plateau.champ.blur();
@@ -316,7 +323,7 @@ export async function creer(app, idInitial) {
     const deux = [['h', 'Horizontal'], ['v', 'Vertical']].flatMap(([s, nom]) => {
       const m = motEn(i, s);
       return m ? [h('button.mot', { type: 'button', onclick: () => { choisir(m.def); fiche.querySelectorAll('textarea')[m.n]?.focus(); } },
-        h('small', {}, nom), h('b', {}, lire(g, m.cases)), h('span', {}, m.texte || 'Définition à écrire'))] : [];
+        h('small', {}, nom), h('b', {}, lireAvecTraits(g, m.cases, m.sens)), h('span', {}, m.texte || 'Définition à écrire'))] : [];
     });
     return [
       ...deux,
@@ -327,27 +334,33 @@ export async function creer(app, idInitial) {
   }
 
   function ficheDefinition(i, c) {
-    const blocs = c.d.map((d, n) => blocDefinition(i, c, d, n));
-    const libres = flechesLibres(i);
-    if (c.d.length < 2) {
+    // Une case vierge montre déjà ses champs : la définition n'est créée qu'à la première saisie.
+    const defs = c.d.length ? c.d : [{ t: '', a: flechesLibres(i)[0] ?? preferences(g, i)[0] }];
+    const blocs = defs.map((d, n) => blocDefinition(i, c, d, n));
+    const libres = flechesLibres(i).filter((a) => c.d.length || a !== defs[0].a);
+    if (c.d.length < MAX_DEFS) {
       blocs.push(h('button', {
         type: 'button', disabled: !libres.length,
         onclick() {
-          modifier(() => { c.d.push({ t: '', a: libres[0] }); });
+          modifier(() => {
+            if (!c.d.length) c.d.push(defs[0]);
+            c.d.push({ t: '', a: libres[0] });
+          });
           plateau.majCase(i);
           choisir(i);
           [...fiche.querySelectorAll('textarea')].at(-1).focus();
         },
-      }, icone('plus'), c.d.length ? 'Ajouter une seconde définition' : 'Ajouter une définition'));
+      }, icone('plus'), 'Ajouter une autre définition'));
     }
     return blocs;
   }
 
   function blocDefinition(i, c, d, n) {
+    const creer = () => { if (!c.d.includes(d)) c.d.push(d); };
     const texte = h('textarea', {
       rows: 2, maxlength: MAX_TEXTE, id: `texte-${n}`, placeholder: 'Ex. : Hôtel palmé',
       oninput() {
-        modifier(() => { d.t = texte.value.replace(/\n/g, ' '); }, `texte-${i}-${n}`);
+        modifier(() => { creer(); d.t = texte.value.replace(/\n/g, ' '); }, `texte-${i}-${n}`);
         plateau.majCase(i);
       },
       onkeydown(e) {
@@ -361,7 +374,7 @@ export async function creer(app, idInitial) {
       type: 'button', 'aria-pressed': String(d.a === a), 'aria-label': FLECHES[a].nom, title: FLECHES[a].nom,
       disabled: d.a !== a && !flechesLibres(i).includes(a),
       onclick() {
-        modifier(() => { d.a = a; });
+        modifier(() => { creer(); d.a = a; });
         plateau.majCase(i);
         choisir(i);
         fiche.querySelectorAll('.fleches')[n]?.querySelector('[aria-pressed="true"]').focus();
@@ -372,7 +385,7 @@ export async function creer(app, idInitial) {
     const reponse = h('input.reponse', {
       id: `reponse-${n}`, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', 'aria-describedby': `info-${n}`,
       oninput: () => majInfo(true),
-      onchange: () => placerReponse(i, d, reponse),
+      onchange: () => placerReponse(i, c, d, reponse),
       onkeydown(e) {
         if (e.key === 'Enter') { e.preventDefault(); plateau.focus(); }
         if (e.key === 'Escape') { maj(); plateau.focus(); }
@@ -380,19 +393,20 @@ export async function creer(app, idInitial) {
     });
 
     function majInfo(enSaisie) {
-      const place = chemin(g, i, d.a).length;
+      const max = place(g, i, d.a).length;
+      const long = chemin(g, i, d.a).length;
       const n2 = normaliser(reponse.value).length;
-      info.classList.toggle('erreur', n2 > place);
-      if (!place) info.textContent = 'Cette flèche ne pointe vers aucune case lettre.';
-      else if (n2 > place) info.textContent = `Trop long : ${n2} lettres pour ${pluriel(place, 'case')}.`;
-      else if (enSaisie && n2 && n2 < place) info.textContent = `${pluriel(n2, 'lettre')} sur ${place}. La case suivante fermera le mot.`;
-      else info.textContent = pluriel(place, 'case');
+      info.classList.toggle('erreur', n2 > max);
+      if (!max) info.textContent = 'Cette flèche ne pointe vers aucune case libre.';
+      else if (n2 > max) info.textContent = `Trop long : ${n2} lettres pour ${pluriel(max, 'case')}.`;
+      else if (enSaisie && n2) info.textContent = `${pluriel(n2, 'lettre')} sur ${pluriel(max, 'case')} possibles.`;
+      else info.textContent = long ? pluriel(long, 'case') : `Jusqu’à ${pluriel(max, 'case')}`;
     }
     function maj() {
       const p = chemin(g, i, d.a);
       const actuel = lire(g, p);
       const complet = p.length > 0 && !actuel.includes('·');
-      reponse.value = complet ? actuel : '';
+      reponse.value = complet ? lireAvecTraits(g, p, FLECHES[d.a].sens) : '';
       reponse.placeholder = complet || !/[A-Z]/.test(actuel) ? 'Le mot à placer' : actuel;
       majInfo(false);
     }
@@ -417,26 +431,41 @@ export async function creer(app, idInitial) {
       reponse, info);
   }
 
-  /** Écrit le mot dans la grille et ferme la case qui suit si elle est libre. */
-  function placerReponse(i, d, champ) {
-    const mot = normaliser(champ.value);
-    const p = chemin(g, i, d.a);
-    if (mot.length < 2 || mot.length > p.length || mot === lire(g, p)) return;
-    const autre = FLECHES[d.a].sens === 'h' ? [0, 1] : [1, 0];
-    const croise = (c) => [1, -1].some((s) => g.cases[voisin(g, c, autre[0] * s, autre[1] * s)]?.s);
-    const cases = p.slice(0, mot.length);
-    const remplacees = cases.filter((c, n) => g.cases[c].s && g.cases[c].s !== mot[n] && croise(c)).length;
-    const suivante = p[mot.length];
+  /** Écrit le mot dans la grille : les cases qu'il couvre deviennent des cases lettre. */
+  function placerReponse(i, c, d, champ) {
+    const { mot, traits } = decouper(champ.value);
+    const p = place(g, i, d.a);
+    const ancien = chemin(g, i, d.a);
+    const { sens, recule } = FLECHES[d.a];
+    const saisi = [...mot].map((s, n) => s + traits[n]).join('');
+    if (mot.length < 2 || mot.length > p.length || saisi === lireAvecTraits(g, ancien, sens)) return;
+    const trait = cleTrait(sens);
+    const croisees = new Set(mots(g).filter((m) => m.sens !== sens).flatMap((m) => m.cases));
+    // Un mot qui finit contre sa définition se remplit et se raccourcit par son début.
+    const cases = recule ? p.slice(-mot.length) : p.slice(0, mot.length);
+    const enTrop = recule ? ancien.slice(0, Math.max(0, ancien.length - mot.length)) : ancien.slice(mot.length);
+    const remplacees = cases.filter((x, n) => g.cases[x].s && g.cases[x].s !== mot[n] && croisees.has(x)).length;
+    const suivante = p[recule ? p.length - mot.length - 1 : mot.length];
 
     modifier(() => {
-      cases.forEach((c, n) => { g.cases[c].s = mot[n]; });
-      if (suivante !== undefined && !g.cases[suivante].s) {
-        convertir(suivante, 'c');
-        if (!chemin(g, suivante, g.cases[suivante].d[0].a).length) convertir(suivante, 'x');
-        plateau.majCase(suivante);
+      if (!c.d.includes(d)) c.d.push(d);
+      cases.forEach((x, n) => {
+        if (g.cases[x].k !== 'l') g.cases[x] = lettreVide();
+        g.cases[x].s = mot[n];
+        if (traits[n]) g.cases[x][trait] = traits[n];
+        else delete g.cases[x][trait];
+      });
+      // Un mot raccourci rend les cases en trop, sauf celles qu'un autre mot utilise.
+      for (const x of enTrop) {
+        if (croisees.has(x)) delete g.cases[x][trait];
+        else g.cases[x] = definitionVide();
       }
+      if (suivante === undefined) return;
+      if (g.cases[suivante].k === 'l' && !g.cases[suivante].s) g.cases[suivante] = definitionVide();
+      // Plus aucun mot ne peut partir de la case qui ferme celui-ci : elle est noire.
+      if (estVierge(g, suivante) && !flechesLibres(suivante).some((a) => ['r', 'd', 'rd', 'dr'].includes(a))) g.cases[suivante] = { k: 'x' };
     });
-    cases.forEach((c) => plateau.majCase(c));
+    [...cases, ...ancien, ...(suivante === undefined ? [] : [suivante])].forEach((x) => plateau.majCase(x));
     rafraichir.forEach((f) => f());
     majSelection();
     if (remplacees) {
@@ -452,6 +481,10 @@ export async function creer(app, idInitial) {
     choisir(r.case);
     plateau.focus();
   }
+  function noircirVides() {
+    modifier(() => { g.cases = g.cases.map((c) => (c.k === 'c' && !c.d.length ? { k: 'x' } : c)); });
+    toutDessiner();
+  }
   function majControle() {
     const tout = controler(g);
     const erreurs = tout.filter((x) => x.niveau === 'erreur');
@@ -462,6 +495,8 @@ export async function creer(app, idInitial) {
     controle.replaceChildren(
       ...(erreurs.length ? [h('h2', {}, 'À corriger avant de publier'), liste(erreurs)]
         : [h('p.pret', {}, icone('coche'), 'La grille est prête à être publiée')]),
+      ...(g.cases.some((c) => c.k === 'c' && !c.d.length)
+        ? [h('button', { type: 'button', onclick: noircirVides }, 'Noircir les cases vides')] : []),
       ...(conseils.length ? [h('h2', {}, 'À vérifier'), liste(conseils)] : []),
     );
   }
@@ -491,7 +526,8 @@ export async function creer(app, idInitial) {
         plateau.el,
         h('p.aide.clavier', {},
           h('kbd', {}, 'Entrée'), ' définition, puis réponse ', h('kbd', {}, 'Espace'), ' changer de sens ',
-          h('kbd', {}, 'Suppr'), ' case lettre')),
+          h('kbd', {}, 'Suppr'), ' vider la case ',
+          h('kbd', {}, 'Clic droit'), ' maintenu : déplacer la grille')),
       h('aside.panneau', {}, fiche, controle)),
     pret: () => (id ? plateau.focus() : champTitre.focus()),
     async quitter() {

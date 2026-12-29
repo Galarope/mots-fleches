@@ -207,7 +207,7 @@ export function creerApi(db) {
         ...resume(l),
         aMoi: ctx.moi?.id === l.auteur_id,
         partie: partie(l),
-        cases: JSON.parse(cases).map((c) => (c.k === 'l' ? { k: 'l' } : c)),
+        cases: JSON.parse(cases).map((c) => (c.k === 'l' ? { k: 'l', td: c.td, tb: c.tb } : c)),
       };
     }],
 

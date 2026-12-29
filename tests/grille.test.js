@@ -33,6 +33,15 @@ test('controler signale les lettres hors de tout mot et les mots sans définitio
   assert.ok(c.some((x) => x.niveau === 'erreur' && x.msg.startsWith('Une lettre')));
 });
 
+test('les mots d’une case vers le haut ou la gauche se lisent dans le bon sens', () => {
+  const g = G.grilleVide(4, 4);
+  g.cases = [...'ABCD', ...'EFGH', ...'IJKL', ...'MNOP'].map((s) => ({ k: 'l', s }));
+  g.cases[10] = { k: 'c', d: [{ t: 'haut', a: 'u' }, { t: 'gauche', a: 'l' }, { t: 'haut puis droite', a: 'ur' }] };
+  g.cases[1] = { k: 'c', d: [{ t: 'gauche puis bas', a: 'ld' }] };
+  assert.deepEqual(G.mots(g).map((m) => G.lire(g, m.cases)), ['AEIM', 'CG', 'IJ', 'GH']);
+  assert.equal(G.nettoyer(g).cases[10].d.length, 3);
+});
+
 test('nettoyer refuse les données malformées', () => {
   assert.throws(() => G.nettoyer(null));
   assert.throws(() => G.nettoyer({ w: 4, h: 4, cases: [] }));
@@ -53,4 +62,12 @@ test('nettoyer accepte jusqu’à 30 × 30 cases', () => {
 test('le seuil est d’un tiers, arrondi au-dessus', () => {
   assert.equal(G.seuilVerification(90), 30);
   assert.equal(G.seuilVerification(91), 31);
+});
+
+test('les espaces et tirets d’une réponse deviennent des traits entre les lettres', () => {
+  assert.deepEqual(G.decouper('cerf-volant'), { mot: 'CERFVOLANT', traits: ['', '', '', '-', '', '', '', '', '', ''] });
+  assert.deepEqual(G.decouper(' de  là- '), { mot: 'DELA', traits: ['', ' ', '', ''] });
+  const g = G.grilleVide(4, 4);
+  g.cases[0] = { k: 'l', s: 'A', td: '-', tb: 'x' };
+  assert.deepEqual(G.nettoyer(g).cases[0], { k: 'l', s: 'A', td: '-' });
 });
